@@ -34,7 +34,7 @@
                         @foreach ($dias as $dia)
                             <tr>
                                 <th style="border-right: solid 2px; border-color:lightgray; background:lightgray; text-align:center;" rowspan="1">
-                                    {{ $dia->format('d/m') }} </th>
+                                    {{ ucfirst($dia->locale('es_Ar')->isoFormat('dddd')) }} {{ $dia->format('d/m') }} </th>
                                 @foreach ($cabanias as $cabania)
                                     @if (isset($cab[$cabania->id][$dia->format('md')]->Cliente))
                                     @if($cab[$cabania->id][$dia->format('md')]->span > 0)
