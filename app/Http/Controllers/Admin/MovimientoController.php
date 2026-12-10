@@ -7,17 +7,23 @@ use App\Models\Movimiento;
 use App\Models\Categoria;
 use App\Models\Forma_pago;
 use App\Models\Reserva;
+use App\Models\Empleado;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 
 
 class MovimientoController extends Controller
 {
     public function index(Request $request)
     {
-      
+        $request->validate([
+            'id_empleados' => ['nullable', 'array'],
+            'id_empleados.*' => ['integer', 'exists:empleados,id'],
+        ]);
+
         $movimientos = Movimiento::search($request)->get();
 
         //calculamos el saldo segun la busqueda
@@ -71,6 +77,8 @@ class MovimientoController extends Controller
         //en la vista se mostrara el select con los usuarios 
         $usuarios = User::orderBy('name')->pluck('name', 'id')->all();
         $usuarios = array('' => trans('message.select')) + $usuarios;
+        $empleados = Empleado::orderBy('nombre')->pluck('nombre', 'id')->all();
+        $id_empleados = $request->input('id_empleados', []);
 
         if (isset($request->id_usuario)) {
             $id_usuario = $request->id_usuario;
@@ -96,6 +104,8 @@ class MovimientoController extends Controller
             'id_categoria',
             'usuarios',
             'id_usuario',
+            'empleados',
+            'id_empleados',
             'estado'
         ));
     }
@@ -213,36 +223,38 @@ class MovimientoController extends Controller
     {
         $reserva = Reserva::findOrFail($id);
 
-
         if ($reserva->valor > 0) {
-            $movimiento = Movimiento::where('denominacion', 'Pago de reserva N° ' . $reserva->id)->first();
+            $movimiento = Movimiento::where('observaciones', 'Pago de reserva N° ' . $reserva->id)->first();
             if (!$movimiento) {
-                $movimiento = new Movimiento();
-                $movimiento->denominacion = 'Pago de reserva N° ' . $reserva->id;
-                $movimiento->fecha = Carbon::now()->format('Y-m-d');
                 if ($reserva->id_estado_reserva == 5) {
-                    $movimiento->importe = $reserva->valor - $reserva->senia;
+                    $importeImpactado = $reserva->valor - $reserva->senia;
                 } else {
-                    $movimiento->importe = $reserva->valor;
+                    $importeImpactado = $reserva->valor;
                 }
 
-                $movimiento->tipo_movimiento = 'Ingreso';
-                $movimiento->id_usuario = auth()->user()->id;
-                $movimiento->id_categoria = 1; // Asignar una categoría por defecto
-                $movimiento->estado = 'Saldado';
-                $movimiento->forma_pago = isset($reserva->Forma_pago) ? $reserva->Forma_pago->denominacion : 'Efectivo'; // Asignar una forma de pago por defecto
-                $movimiento->observaciones = 'Pago de reserva N° ' . $reserva->id;
-                $movimiento->moneda = $reserva->moneda;
+                DB::transaction(function () use ($reserva, $importeImpactado) {
+                    $movimiento = new Movimiento();
+                    $nombreCliente = isset($reserva->Cliente) ? ' - ' . $reserva->Cliente->nombre : '';
+                    $movimiento->denominacion = 'Pago de reserva N° ' . $reserva->id . $nombreCliente;
+                    $movimiento->fecha = Carbon::now()->format('Y-m-d');
+                    $movimiento->importe = $importeImpactado;
+                    $movimiento->tipo_movimiento = 'Ingreso';
+                    $movimiento->id_usuario = auth()->user()->id;
+                    $movimiento->id_categoria = 1;
+                    $movimiento->estado = 'Saldado';
+                    $movimiento->forma_pago = isset($reserva->Forma_pago) ? $reserva->Forma_pago->denominacion : 'Efectivo';
+                    $movimiento->observaciones = 'Pago de reserva N° ' . $reserva->id;
+                    $movimiento->moneda = $reserva->moneda;
+                    $movimiento->save();
 
-                $movimiento->save();
+                    $this->crearEgresosPorSueldos($reserva, $importeImpactado, 'Pago');
 
-                // Actualizar el estado de la reserva a "Pagada" si no esta facturada
-                if($reserva->id_estado_reserva != 6)
-                    {
+                    if ($reserva->id_estado_reserva != 6) {
                         $reserva->id_estado_reserva = 2;
                     }
-              
-                $reserva->save();
+
+                    $reserva->save();
+                });
             }
         }
 
@@ -255,28 +267,79 @@ class MovimientoController extends Controller
         $reserva = Reserva::findOrFail($id);
 
         if ($reserva->valor > 0) {
-            $movimiento = Movimiento::where('denominacion', 'Pago de reserva N° ' . $reserva->id)->orWhere('denominacion', 'Seña de reserva N° ' . $reserva->id)->first();
+            $movimiento = Movimiento::where('observaciones', 'Pago de reserva N° ' . $reserva->id)
+                ->orWhere('observaciones', 'Seña de reserva N° ' . $reserva->id)
+                ->first();
             if (!$movimiento && $reserva->senia > 0) {
-                $movimiento = new Movimiento();
-                $movimiento->denominacion = 'Seña de reserva N° ' . $reserva->id;
-                $movimiento->fecha =  Carbon::now()->format('Y-m-d');
-                $movimiento->importe = $reserva->senia;
-                $movimiento->tipo_movimiento = 'Ingreso';
-                $movimiento->id_usuario = auth()->user()->id;
-                $movimiento->id_categoria = 1; // Asignar una categoría por defecto
-                $movimiento->estado = 'Saldado';
-                $movimiento->forma_pago = isset($reserva->Forma_pago) ? $reserva->Forma_pago->denominacion : 'Efectivo'; // Asignar una forma de pago por defecto
-                $movimiento->observaciones = 'Seña de reserva N° ' . $reserva->id;
-                $movimiento->moneda = $reserva->moneda;
+                DB::transaction(function () use ($reserva) {
+                    $movimiento = new Movimiento();
+                    $nombreCliente = isset($reserva->Cliente) ? ' - ' . $reserva->Cliente->nombre : '';
+                    $movimiento->denominacion = 'Seña de reserva N° ' . $reserva->id . $nombreCliente;
+                    $movimiento->fecha = Carbon::now()->format('Y-m-d');
+                    $movimiento->importe = $reserva->senia;
+                    $movimiento->tipo_movimiento = 'Ingreso';
+                    $movimiento->id_usuario = auth()->user()->id;
+                    $movimiento->id_categoria = 1;
+                    $movimiento->estado = 'Saldado';
+                    $movimiento->forma_pago = isset($reserva->Forma_pago) ? $reserva->Forma_pago->denominacion : 'Efectivo';
+                    $movimiento->observaciones = 'Seña de reserva N° ' . $reserva->id;
+                    $movimiento->moneda = $reserva->moneda;
+                    $movimiento->save();
 
-                $movimiento->save();
+                    $this->crearEgresosPorSueldos($reserva, $reserva->senia, 'Seña');
 
-                // Actualizar el estado de la reserva a "Pagada"
-                $reserva->id_estado_reserva = 5;
-                $reserva->save();
+                    $reserva->id_estado_reserva = 5;
+                    $reserva->save();
+                });
             }
         }
 
         return redirect()->back()->with('success');
+    }
+
+    private function crearEgresosPorSueldos(Reserva $reserva, $importeImpactado, string $tipoImpacto): void
+    {
+        $fechaReserva = $reserva->getRawOriginal('fecha_desde');
+
+        $empleados = Empleado::whereHas('sueldos', function ($query) use ($fechaReserva) {
+            $query->whereDate('fecha_desde', '<=', $fechaReserva)
+                ->whereDate('fecha_hasta', '>=', $fechaReserva);
+        })->with(['sueldos' => function ($query) use ($fechaReserva) {
+            $query->whereDate('fecha_desde', '<=', $fechaReserva)
+                ->whereDate('fecha_hasta', '>=', $fechaReserva)
+                ->reorder('fecha_desde', 'desc');
+        }])->get();
+
+        if ($empleados->isEmpty()) {
+            return;
+        }
+
+        $categoriaSueldo = Categoria::firstOrCreate(['denominacion' => 'Sueldo']);
+        $nombreCliente = isset($reserva->Cliente) ? ' - ' . $reserva->Cliente->nombre : '';
+
+        foreach ($empleados as $empleado) {
+            $sueldo = $empleado->sueldos->first();
+            $denominacion = 'Sueldo ' . $empleado->nombre . ' - ' . $tipoImpacto . ' de reserva N° ' . $reserva->id . $nombreCliente;
+
+            if (!$sueldo || Movimiento::where('denominacion', $denominacion)->where('tipo_movimiento', 'Egreso')->exists()) {
+                continue;
+            }
+
+            $porcentaje = (float) $sueldo->monto;
+            $importe = round((float) $importeImpactado * $porcentaje / 100, 2);
+
+            $egreso = new Movimiento();
+            $egreso->denominacion = $denominacion;
+            $egreso->fecha = Carbon::now()->format('Y-m-d');
+            $egreso->importe = $importe;
+            $egreso->tipo_movimiento = 'Egreso';
+            $egreso->id_usuario = auth()->user()->id;
+            $egreso->id_categoria = $categoriaSueldo->id;
+            $egreso->estado = 'Pendiente';
+            $egreso->forma_pago = isset($reserva->Forma_pago) ? $reserva->Forma_pago->denominacion : 'Efectivo';
+            $egreso->observaciones = 'Sueldo ' . $porcentaje . '% de ' . $tipoImpacto . ' de reserva N° ' . $reserva->id;
+            $egreso->moneda = $reserva->moneda;
+            $egreso->save();
+        }
     }
 }

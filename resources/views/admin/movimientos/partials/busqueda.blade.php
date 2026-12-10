@@ -32,6 +32,11 @@
                         {{ Form::select('id_usuario', $usuarios, $id_usuario,  ['id' => 'id_usuario','class' => 'form-control select2']) }}
                 </div>
 
+                  <div class="form-group col-sm-4">
+                      <label for="id_empleados">Empleados</label>
+                      {{ Form::select('id_empleados[]', $empleados, $id_empleados, ['id' => 'id_empleados', 'class' => 'form-control select2', 'multiple' => 'multiple']) }}
+                  </div>
+
                  <div class="form-group col-md-4">
                             <label for="estado">Estado</label>
                             {{ Form::select('estado',[ '' => 'Seleccione','Pendiente' => 'Pendiente', 'Saldado' => 'Saldado'], $estado, ['id' => 'estado','class' => 'form-control select2']) }}

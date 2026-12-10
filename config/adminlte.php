@@ -298,7 +298,11 @@ return [
         ],
 
         // Sidebar items:
-        
+        [
+            'text' => 'Empleados',
+            'route' => 'admin.empleados.index',
+            'icon' => 'fas fa-fw fa-user-tie',
+        ],
 
 
 

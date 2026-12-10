@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use App\Models\Empleado;
 
 class Movimiento extends Model
 {
@@ -90,6 +91,20 @@ class Movimiento extends Model
             $query = $query->where('id_usuario', '=', $request->id_usuario);
         }
 
+        $empleadoIds = $request->input('id_empleados', []);
+        if (is_array($empleadoIds) && count($empleadoIds) > 0) {
+            $nombresEmpleados = Empleado::whereIn('id', $empleadoIds)->pluck('nombre')->unique();
+
+            if ($nombresEmpleados->isEmpty()) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->where(function ($query) use ($nombresEmpleados) {
+                    foreach ($nombresEmpleados as $nombre) {
+                        $query->orWhere('denominacion', 'like', '%' . $nombre . '%');
+                    }
+                });
+            }
+        }
 
         return  $query = $query->orderby('id', 'desc');
     }

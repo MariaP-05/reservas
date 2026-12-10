@@ -169,7 +169,9 @@ class Reserva extends Model
 
      public function isSeñada( )
      {
-       $movimiento = Movimiento::where('denominacion', 'Pago de reserva N° ' . $this->id)->orWhere('denominacion', 'Seña de reserva N° ' . $this->id)->first();
+       $movimiento = Movimiento::where('observaciones', 'Pago de reserva N° ' . $this->id)
+           ->orWhere('observaciones', 'Seña de reserva N° ' . $this->id)
+           ->first();
            
         if (!isset($movimiento->estado) && $this->senia > 0) { // 2 es el id del estado "Pagada"
             return true;
